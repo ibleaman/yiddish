@@ -2,6 +2,7 @@
 # A Python library for processing Yiddish text
 # https://github.com/ibleaman/yiddish/
 
+import os
 import re
 import csv
 from importlib.resources import files
@@ -9,6 +10,32 @@ from importlib.resources import files
 def _open_resource(relative_path):
     """Open a data file bundled inside the yiddish package as UTF-8 text."""
     return files(__package__ or 'yiddish').joinpath(relative_path).open('r', encoding='utf-8')
+
+# Names of the environment variables that can point to a loshn-koydesh word
+# list of your own. The file must be in the same format as the bundled
+# orthographic-to-phonetic.txt: on each line a spelling, a tab, and one or more
+# pronunciations separated by commas. Both variables are read once, when the
+# package is imported.
+#   YIDDISH_ALTERNATE_WORDLIST_REPLACE: the file is used in place of the bundled list
+#   YIDDISH_ALTERNATE_WORDLIST_MERGE: the file is merged with the list, and its
+#       entries are the ones used where the two differ
+ALTERNATE_WORDLIST_REPLACE_ENV = 'YIDDISH_ALTERNATE_WORDLIST_REPLACE'
+ALTERNATE_WORDLIST_MERGE_ENV = 'YIDDISH_ALTERNATE_WORDLIST_MERGE'
+
+def _open_wordlist(path):
+    """Open a word list of the user's own as UTF-8 text."""
+    # utf-8-sig also reads plain UTF-8, and drops the byte-order mark that
+    # some spreadsheet programs put at the start of the files they save
+    return open(os.path.expanduser(path), 'r', encoding='utf-8-sig')
+
+def _open_loshn_koydesh_list():
+    """Open the orthographic-to-phonetic loshn-koydesh word list as UTF-8 text:
+    the file that YIDDISH_ALTERNATE_WORDLIST_REPLACE points to if it is set, and otherwise
+    the bundled list (which is then not read at all)."""
+    custom_path = os.environ.get(ALTERNATE_WORDLIST_REPLACE_ENV)
+    if custom_path:
+        return _open_wordlist(custom_path)
+    return _open_resource('submodules/loshn-koydesh-pronunciation/orthographic-to-phonetic.txt')
 
 ##########
 # encoding
@@ -76,9 +103,20 @@ def strip_diacritics(string): # and replace with decomposed
 # import loshn-koydesh pronunciation list
 #########################################
 
-with _open_resource('submodules/loshn-koydesh-pronunciation/orthographic-to-phonetic.txt') as file:
+with _open_loshn_koydesh_list() as file:
     respellings_list = file.read().split('\n')
     respellings_list = [line for line in respellings_list if line]
+
+# A file that YIDDISH_ALTERNATE_WORDLIST_MERGE points to is merged with the list
+# above. Its lines are put first because the loop below keeps the first entry
+# it meets for a spelling (and for a pronunciation): that way the entries of
+# the merged file are the ones used where the two lists differ, and the list
+# above supplies everything the merged file doesn't have.
+merge_path = os.environ.get(ALTERNATE_WORDLIST_MERGE_ENV)
+if merge_path:
+    with _open_wordlist(merge_path) as file:
+        merge_list = [line for line in file.read().split('\n') if line]
+    respellings_list = merge_list + respellings_list
 
 lk = {} # orthographic to phonetic
 reverse_lk = {} # phonetic to orthographic
