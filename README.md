@@ -172,6 +172,17 @@ These use the wordlists from [loshn-koydesh-pronunciation](https://github.com/ib
 'משפּחה'
 ```
 
+**Using your own wordlist**: two environment variables can point to a wordlist file of your own.
+
+- `YIDDISH_ALTERNATE_WORDLIST_REPLACE`: the file is used in place of the bundled `orthographic-to-phonetic.txt`. Words that are only in the bundled list are no longer respelled.
+- `YIDDISH_ALTERNATE_WORDLIST_MERGE`: the file is merged with the bundled list. Words that are only in your file are added, words that are only in the bundled list are kept, and where a word is in both, the pronunciation in your file is the one used.
+
+If both are set, the second file is merged with the first one, and the bundled list is not used. Either way, this affects every function that uses the *loshn-koydesh* list, including `transliterate` and `detransliterate` with `loshn_koydesh=True`. A file must be UTF-8 text in the same format as the bundled one: on each line a spelling, a tab, and one or more pronunciations separated by commas. The variables are read once, when the package is imported, so set them before `import yiddish`:
+
+```bash
+YIDDISH_ALTERNATE_WORDLIST_MERGE=/path/to/my-wordlist.tsv python my_script.py
+```
+
 ### Orthographic variants
 
 **`hasidify(text)`**: render text in the spelling used more commonly in the Hasidic community.

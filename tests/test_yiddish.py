@@ -3,7 +3,11 @@
 Run from the repository root with:  pytest
 (The word lists must be present in yiddish/submodules/: run `bash fetch_data.sh` first.)
 """
+import codecs
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -152,6 +156,99 @@ def test_spell_loshn_koydesh(text, expected):
 
 def test_spell_reverses_respell():
     assert yiddish.spell_loshn_koydesh(yiddish.respell_loshn_koydesh('משפּחה')) == P('משפּחה')
+
+
+def _run_with_wordlist(wordlist_path, code, merge_path=None):
+    # the word lists are read when the package is imported, so each case needs a fresh interpreter
+    env = {name: value for name, value in os.environ.items() if not name.startswith('YIDDISH_ALTERNATE_WORDLIST_')}
+    env['PYTHONUTF8'] = '1'
+    if wordlist_path is not None:
+        env['YIDDISH_ALTERNATE_WORDLIST_REPLACE'] = str(wordlist_path)
+    if merge_path is not None:
+        env['YIDDISH_ALTERNATE_WORDLIST_MERGE'] = str(merge_path)
+    return subprocess.run([sys.executable, '-c', code], cwd=ROOT, env=env,
+                          capture_output=True, text=True, encoding='utf-8')
+
+
+WORDLIST_ENTRY = 'משפּחה\tמישפּוכע'.encode('utf-8')
+
+
+@pytest.mark.parametrize('file_bytes', [
+    WORDLIST_ENTRY + b'\n',
+    WORDLIST_ENTRY + b'\r\n',                   # Windows line endings
+    codecs.BOM_UTF8 + WORDLIST_ENTRY + b'\n',   # byte-order mark
+], ids=['lf', 'crlf', 'bom'])
+def test_env_variable_replaces_the_loshn_koydesh_list(tmp_path, file_bytes):
+    wordlist = tmp_path / 'custom.tsv'
+    wordlist.write_bytes(file_bytes)
+    result = _run_with_wordlist(wordlist, (
+        "import yiddish\n"
+        "print(yiddish.respell_loshn_koydesh('משפּחה חתונה'))\n"
+        "print(yiddish.transliterate('משפּחה חתונה', loshn_koydesh=True))\n"
+        "print(yiddish.spell_loshn_koydesh('מישפּוכע כאַסענע'))\n"
+    ))
+    assert result.returncode == 0, result.stderr
+    # the custom pronunciation is used, and חתונה (only in the bundled list) is left alone:
+    # the file replaces the bundled list, it isn't merged with it
+    assert result.stdout.splitlines() == [
+        P('מישפּוכע חתונה'),
+        'mishpukhe khsunh',
+        P('משפּחה כאַסענע'),
+    ]
+
+
+def test_env_variable_pointing_to_a_missing_file_is_an_error(tmp_path):
+    missing = tmp_path / 'no-such-file.tsv'
+    result = _run_with_wordlist(missing, 'import yiddish')
+    assert result.returncode != 0
+    assert 'FileNotFoundError' in result.stderr
+    assert missing.name in result.stderr
+
+
+def test_merge_env_variable_adds_to_the_bundled_list(tmp_path):
+    # one entry that is also in the bundled list (with another pronunciation), one that is new
+    merge = tmp_path / 'merge.tsv'
+    merge.write_text('משפּחה\tמישפּוכע\nאברהם\tאַװראָם\n', encoding='utf-8')
+    result = _run_with_wordlist(None, (
+        "import yiddish\n"
+        "print(yiddish.respell_loshn_koydesh('משפּחה חתונה אברהם'))\n"
+        "print(yiddish.transliterate('משפּחה חתונה אברהם', loshn_koydesh=True))\n"
+        "print(yiddish.spell_loshn_koydesh('מישפּוכע מישפּאָכע כאַסענע אַװראָם'))\n"
+    ), merge_path=merge)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        # the merged file's pronunciation wins, the bundled חתונה is still there, the new word is added
+        P('מישפּוכע כאַסענע אַװראָם'),
+        'mishpukhe khasene avrom',
+        # in reverse, the pronunciations of both lists lead back to the spelling
+        P('משפּחה משפּחה חתונה אברהם'),
+    ]
+
+
+def test_merge_env_variable_is_merged_with_a_replacement_list(tmp_path):
+    replacement = tmp_path / 'replacement.tsv'
+    replacement.write_text('משפּחה\tמישפּאַכע\nחתונה\tכאַסונע\n', encoding='utf-8')
+    merge = tmp_path / 'merge.tsv'
+    merge.write_text('משפּחה\tמישפּוכע\n', encoding='utf-8')
+    result = _run_with_wordlist(
+        replacement, "import yiddish; print(yiddish.respell_loshn_koydesh('משפּחה חתונה רחל'))", merge_path=merge)
+    assert result.returncode == 0, result.stderr
+    # merged file > replacement list; and רחל (only in the bundled list, which isn't read) is left alone
+    assert result.stdout.strip() == P('מישפּוכע כאַסונע רחל')
+
+
+def test_merge_env_variable_pointing_to_a_missing_file_is_an_error(tmp_path):
+    missing = tmp_path / 'no-such-file.tsv'
+    result = _run_with_wordlist(None, 'import yiddish', merge_path=missing)
+    assert result.returncode != 0
+    assert 'FileNotFoundError' in result.stderr
+    assert missing.name in result.stderr
+
+
+def test_empty_env_variable_means_the_bundled_list():
+    result = _run_with_wordlist('',"import yiddish; print(yiddish.respell_loshn_koydesh('משפּחה'))")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == P('מישפּאָכע')
 
 
 # ---------------------------------------------------------------------------
